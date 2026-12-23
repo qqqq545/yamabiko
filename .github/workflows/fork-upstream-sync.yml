@@ -1,0 +1,53 @@
+name: Upstream Sync
+
+permissions:
+  contents: write
+
+"on":
+  schedule:
+    - cron: "0 0 * * *" # daily 08:00 Beijing time
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync latest commits from upstream repo
+    runs-on: ubuntu-latest
+    if: ${{ github.event.repository.fork }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Sync upstream changes
+        env:
+          UPSTREAM_URL: https://github.com/AFK-in-RL/yamabiko.git
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream/main."
+            exit 0
+          fi
+          cp -a .github/workflows /tmp/fork-workflows
+          git merge --no-commit --no-ff upstream/main || true
+          rm -rf .github/workflows
+          mkdir -p .github
+          cp -a /tmp/fork-workflows .github/workflows
+          git add -A .github/workflows
+          unmerged="$(git diff --name-only --diff-filter=U)"
+          if [ -n "$unmerged" ]; then
+            echo "Merge conflict outside workflow files:"
+            echo "$unmerged"
+            exit 1
+          fi
+          git commit -m "chore: sync upstream AFK-in-RL/yamabiko"
+          git push origin main
